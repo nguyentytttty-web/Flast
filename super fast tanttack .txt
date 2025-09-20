@@ -1,0 +1,85 @@
+-- FastAttackClient.lua
+-- Đặt vào StarterPlayerScripts hoặc StarterCharacterScripts
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local UseFastAttack = ReplicatedStorage:WaitForChild("UseFastAttack")
+
+local player = Players.LocalPlayer
+local mouse = player:GetMouse()
+
+-- Cấu hình client-side (chỉ UI/animation)
+local KEY_BIND = Enum.KeyCode.F -- nhấn F để tấn công
+local ANIMATION_ID = "rbxassetid://PUT_YOUR_ANIM_ID_HERE" -- thay bằng animation hợp lệ
+
+local attackAnim = nil
+local animTrack = nil
+
+local function playAttackAnim(character)
+    if not ANIMATION_ID then return end
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    if humanoid then
+        if not attackAnim then
+            attackAnim = Instance.new("Animation")
+            attackAnim.AnimationId = ANIMATION_ID
+        end
+        if animTrack then
+            animTrack:Stop()
+            animTrack:Destroy()
+            animTrack = nil
+        end
+        animTrack = humanoid:LoadAnimation(attackAnim)
+        animTrack:Play()
+    end
+end
+
+-- Gửi request attack tới server (không bao giờ gửi damage trực tiếp)
+local function requestAttack(target)
+    -- target có thể là mouse.Target (Part) hoặc mouse.Hit.p
+    local payload = nil
+    if typeof(target) == "Instance" then
+        payload = target
+    elseif typeof(target) == "Vector3" then
+        payload = target
+    else
+        payload = mouse.Hit.p
+    end
+    -- gửi current tick để server có thể làm checks nhẹ (không đáng tin cậy)
+    UseFastAttack:FireServer(payload, tick())
+end
+
+-- Tùy chọn: auto-attack khi giữ chuột trái
+local holding = false
+UIS.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    if input.KeyCode == KEY_BIND then
+        holding = true
+        -- single attack immediately
+        if player.Character then
+            playAttackAnim(player.Character)
+            requestAttack(mouse.Target or mouse.Hit.p)
+        end
+    end
+end)
+
+UIS.InputEnded:Connect(function(input, gameProcessed)
+    if input.KeyCode == KEY_BIND then
+        holding = false
+    end
+end)
+
+-- Option: khi giữ KEY_BIND, lặp tấn công nhanh (client-side loop — server-side có cooldown)
+spawn(function()
+    while true do
+        RunService.RenderStepped:Wait()
+        if holding and player.Character then
+            -- Không gửi quá nhanh: chỉ fire khi animation allow; server sẽ block spammers
+            -- Throttle nhẹ client-side để giảm lag
+            requestAttack(mouse.Target or mouse.Hit.p)
+            playAttackAnim(player.Character)
+            wait(0.12) -- client throttle; server vẫn enforce COOLDOWN
+        end
+    end
+end)
